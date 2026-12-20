@@ -42,6 +42,8 @@ class StudyTests(unittest.TestCase):
     def test_token_comparison(self):
         self.assertTrue(server.compare("1  2\n","1 2"))
         self.assertFalse(server.compare("1 3","1 2"))
+        self.assertTrue(server.compare("1  2\n3 4\n","1 2\n3 4","lines"))
+        self.assertFalse(server.compare("1 2 3 4","1 2\n3 4","lines"))
     @unittest.skipUnless(server.COMPILER,"No C++ compiler available")
     def test_all_reference_solutions(self):
         for lab in self.data["labs"]:
@@ -51,6 +53,26 @@ class StudyTests(unittest.TestCase):
                 self.assertEqual(len(r["results"]),len(lab["tests"]))
                 for t in r["results"]:
                     self.assertTrue(t["passed"],msg=str(t))
+    @unittest.skipUnless(server.COMPILER,"No C++ compiler available")
+    def test_trace_outputs(self):
+        headers="#include <iostream>\n#include <cstdio>\n#include <algorithm>\nusing namespace std;\n"
+        for t in self.data["traces"]:
+            with self.subTest(trace=t["id"]):
+                code=t["code"]
+                if "int main(" not in code:
+                    code="int main(){\n"+code+"\nreturn 0;\n}"
+                inp="12\nA\n" if t["ch"]==4 else ""
+                result=server.judge(headers+code,[{"input":inp,"expected":t["opts"][t["answer"]]}])
+                self.assertNotIn("compile_error",result,msg=str(result))
+                self.assertTrue(result["results"][0]["passed"],msg=str(result))
+    @unittest.skipUnless(server.COMPILER,"No C++ compiler available")
+    def test_output_and_time_limits(self):
+        result=server.judge("#include <iostream>\nint main(){for(;;) std::cout << \"1234567890\";}",[{"input":""}])
+        self.assertEqual(result["results"][0]["status"],"output limit exceeded")
+        self.assertLessEqual(len(result["results"][0]["output"]),server.MAX_OUTPUT)
+        import sys
+        result=server.run_process([sys.executable,"-c","import time; time.sleep(2)"],ROOT,"",0.15)
+        self.assertEqual(result["status"],"time limit exceeded")
     @unittest.skipUnless(server.COMPILER,"No C++ compiler available")
     def test_wrong_and_bad_code(self):
         r=server.judge("#include <iostream>\nint main(){std::cout<<3;}",[{"input":"","expected":"4"}])
