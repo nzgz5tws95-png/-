@@ -19,19 +19,38 @@ MAX_REQUEST = 240_000
 MAX_CODE = 60_000
 MAX_OUTPUT = 64_000
 
-def compare(output, expected):
+def compare(output, expected, mode="tokens"):
+    if mode == "lines":
+        # Preserve record/row boundaries, permit whitespace within each row.
+        def rows(text):
+            return [line.split() for line in text.strip().splitlines()]
+        return rows(output) == rows(expected)
     return output.split() == expected.split()
 
 def run_process(args, cwd, stdin, timeout):
     # Do not run untrusted programs. A timeout is not an OS security sandbox.
-    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors, tempfile.TemporaryFile() as input_file:
+        input_file.write(stdin.encode("utf-8"))
+        input_file.seek(0)
         try:
-            proc = subprocess.run(args, cwd=cwd, input=stdin.encode("utf-8"),
-                                  stdout=output, stderr=errors, timeout=timeout,
-                                  shell=False)
-            status = "ok" if proc.returncode == 0 else "runtime error (" + str(proc.returncode) + ")"
-        except subprocess.TimeoutExpired:
-            status = "time limit exceeded"
+            proc = subprocess.Popen(args, cwd=cwd, stdin=input_file, stdout=output,
+                                    stderr=errors, shell=False)
+            deadline = time.monotonic() + timeout
+            status = None
+            while proc.poll() is None:
+                if (os.fstat(output.fileno()).st_size > MAX_OUTPUT or
+                    os.fstat(errors.fileno()).st_size > MAX_OUTPUT):
+                    status = "output limit exceeded"
+                    proc.kill()
+                    break
+                if time.monotonic() >= deadline:
+                    status = "time limit exceeded"
+                    proc.kill()
+                    break
+                time.sleep(0.01)
+            proc.wait()
+            if status is None:
+                status = "ok" if proc.returncode == 0 else "runtime error (" + str(proc.returncode) + ")"
         except OSError as exc:
             return {"status": "launch error", "output": "", "error": str(exc)}
         output.seek(0, os.SEEK_END)
@@ -57,6 +76,8 @@ def judge(code, tests):
     for t in tests:
         if not isinstance(t, dict) or not isinstance(t.get("input"), str) or len(t["input"]) > 12000:
             raise ValueError("Invalid input.")
+        if t.get("mode","tokens") not in ("tokens","lines"):
+            raise ValueError("Invalid output comparison mode.")
         if "expected" in t and (not isinstance(t["expected"], str) or len(t["expected"]) > 12000):
             raise ValueError("Invalid expected output.")
     with tempfile.TemporaryDirectory(prefix="cpp-study-") as temp:
@@ -73,7 +94,7 @@ def judge(code, tests):
             result = run_process([str(exe)], folder, t["input"], 3)
             if "expected" in t:
                 result["expected"] = t["expected"]
-                result["passed"] = result["status"] == "ok" and compare(result["output"], t["expected"])
+                result["passed"] = result["status"] == "ok" and compare(result["output"], t["expected"], t.get("mode","tokens"))
             results.append(result)
         return {"warnings": compiled["error"], "results": results}
 
