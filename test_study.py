@@ -14,10 +14,18 @@ class StudyTests(unittest.TestCase):
     def test_schema(self):
         d=self.data
         self.assertEqual([c[0] for c in d["chapters"]],list(range(3,16)))
-        self.assertEqual(len(d["questions"]),78)
-        self.assertEqual(len({q["id"] for q in d["questions"]}),78)
+        self.assertEqual(len(d["questions"]),156)
+        self.assertEqual(len({q["id"] for q in d["questions"]}),156)
         self.assertEqual(len(d["labs"]),15)
         self.assertEqual(sum(len(l["tests"]) for l in d["labs"]),43)
+        self.assertEqual(sum(map(len,d["details"].values())),78)
+        self.assertEqual(set(d["details"]),{str(n) for n in range(3,16)})
+        by_id={q["id"]:q for q in d["questions"]}
+        for ch,topics in d["details"].items():
+            self.assertEqual(len(topics),6)
+            for t in topics:
+                self.assertEqual(by_id[t["id"]]["ch"],int(ch))
+                self.assertTrue(all(t[k] for k in ("title","pages","concept","code","trap")))
         for q in d["questions"]:
             self.assertEqual(len(q["opts"]),4)
             self.assertIn(q["answer"],range(4))
