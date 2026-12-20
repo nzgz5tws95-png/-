@@ -1,0 +1,44 @@
+"""Test the embedded data, reference solutions and actual compiler path."""
+import json
+import re
+from pathlib import Path
+import unittest
+import server
+ROOT=Path(__file__).resolve().parent
+
+class StudyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        html=(ROOT/"index.html").read_text(encoding="utf-8")
+        cls.data=json.loads(re.search(r'<script id="study-data" type="application/json">(.*?)</script>',html,re.S).group(1))
+    def test_schema(self):
+        d=self.data
+        self.assertEqual([c[0] for c in d["chapters"]],list(range(3,16)))
+        self.assertEqual(len(d["questions"]),78)
+        self.assertEqual(len({q["id"] for q in d["questions"]}),78)
+        self.assertEqual(len(d["labs"]),15)
+        self.assertEqual(sum(len(l["tests"]) for l in d["labs"]),43)
+        for q in d["questions"]:
+            self.assertEqual(len(q["opts"]),4)
+            self.assertIn(q["answer"],range(4))
+            self.assertIn(q["ch"],range(3,16))
+            self.assertTrue(q["explain"])
+    def test_token_comparison(self):
+        self.assertTrue(server.compare("1  2\n","1 2"))
+        self.assertFalse(server.compare("1 3","1 2"))
+    @unittest.skipUnless(server.COMPILER,"No C++ compiler available")
+    def test_all_reference_solutions(self):
+        for lab in self.data["labs"]:
+            with self.subTest(lab=lab["title"]):
+                r=server.judge(lab["solution"],lab["tests"])
+                self.assertNotIn("compile_error",r,msg=str(r))
+                self.assertEqual(len(r["results"]),len(lab["tests"]))
+                for t in r["results"]:
+                    self.assertTrue(t["passed"],msg=str(t))
+    @unittest.skipUnless(server.COMPILER,"No C++ compiler available")
+    def test_wrong_and_bad_code(self):
+        r=server.judge("#include <iostream>\nint main(){std::cout<<3;}",[{"input":"","expected":"4"}])
+        self.assertFalse(r["results"][0]["passed"])
+        self.assertIn("compile_error",server.judge("not valid C++",[{"input":""}]))
+if __name__=="__main__":
+    unittest.main()
